@@ -209,10 +209,12 @@ describe('DB-T: commit_hour persistentKura tolerance comparison', () => {
     );
   });
 
-  it('replaces exact state comparison with field-by-field tolerance comparison', async () => {
+  it('replaces exact state comparison with a fail-closed field-by-field tolerance comparison', async () => {
     const sql = stripSqlComments(await toleranceMigration());
-    // The new block uses field-by-field comparison with bool_and.
-    expect(sql).toContain('bool_and(');
+    // The new block uses explicit JSON type validation and an ordinality join.
+    expect(sql).toContain('jsonb_typeof(');
+    expect(sql).toContain('with ordinality');
+    expect(sql).toContain('v_compared_count');
     expect(sql).toContain('(s.value ->> ');
     expect(sql).toContain('(e.value ->> ');
     // The old exact comparison appears only in v_old_block (being replaced),
@@ -259,9 +261,9 @@ describe('DB-T: commit_hour persistentKura tolerance comparison', () => {
     }
   });
 
-  it('retains the 648-slot coverage contract', async () => {
+  it('retains the 144-slot VOTES + SEED coverage contract', async () => {
     const sql = stripSqlComments(await toleranceMigration());
-    expect(sql).toContain('v_active_count * 648');
+    expect(sql).toContain('v_active_count * 144');
   });
 
   it('retains the step-count validation', async () => {
@@ -269,9 +271,9 @@ describe('DB-T: commit_hour persistentKura tolerance comparison', () => {
     expect(sql).toContain('v_step_count <> v_active_count');
   });
 
-  it('does not restore the obsolete platform-hours predicate', async () => {
+  it('guards against the obsolete platform-hours predicate in the deployed function', async () => {
     const sql = stripSqlComments(await toleranceMigration());
-    expect(sql).not.toContain('p_closed_hour - 167');
+    expect(sql).toContain('p_closed_hour - 167');
   });
 
   it('includes preflight checks for the current function definition', async () => {
@@ -283,7 +285,7 @@ describe('DB-T: commit_hour persistentKura tolerance comparison', () => {
       'BORA_ENGINE_COMMIT_HOUR_MISSING_COVERAGE_EVIDENCE_CHANGED',
     );
     expect(sql).toContain(
-      'BORA_ENGINE_COMMIT_HOUR_MISSING_648_SLOT_COVERAGE',
+      'BORA_ENGINE_COMMIT_HOUR_MISSING_144_SLOT_COVERAGE',
     );
     expect(sql).toContain(
       'BORA_ENGINE_COMMIT_HOUR_MISSING_STEP_COUNT',
@@ -311,8 +313,18 @@ describe('DB-T: commit_hour persistentKura tolerance comparison', () => {
 
   it('has the correct tolerance magnitude (1e-12)', async () => {
     const sql = stripSqlComments(await toleranceMigration());
-    expect(sql).toContain('< 1e-12');
+    expect(sql).toContain('<= 1e-12');
     expect(sql).not.toContain('< 1e-6');
     expect(sql).not.toContain('< 1e-15');
+  });
+
+  it('uses fail-closed JSON type validation instead of bool_and', async () => {
+    const sql = stripSqlComments(await toleranceMigration());
+    expect(sql).not.toContain('bool_and(');
+    expect(sql).toContain('jsonb_typeof(');
+    expect(sql).toContain("is distinct from 'object'");
+    expect(sql).toContain("is distinct from 'array'");
+    expect(sql).toContain("= 'number'");
+    expect(sql).toContain('v_compared_count = v_snapshot_len');
   });
 });
