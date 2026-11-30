@@ -148,7 +148,7 @@ begin
           and abs(
                 ((s.value ->> 'persistentKura')::numeric)
                 - ((e.value ->> 'persistentKura')::numeric)
-              ) <= 1e-12;
+              ) < 1e-12;
 
         v_state_match := (v_compared_count = v_snapshot_len);
       end if;

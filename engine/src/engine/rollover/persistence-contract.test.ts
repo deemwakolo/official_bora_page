@@ -313,7 +313,7 @@ describe('DB-T: commit_hour persistentKura tolerance comparison', () => {
 
   it('has the correct tolerance magnitude (1e-12)', async () => {
     const sql = stripSqlComments(await toleranceMigration());
-    expect(sql).toContain('<= 1e-12');
+    expect(sql).toContain('< 1e-12');
     expect(sql).not.toContain('< 1e-6');
     expect(sql).not.toContain('< 1e-15');
   });
