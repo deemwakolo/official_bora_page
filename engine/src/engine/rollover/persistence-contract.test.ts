@@ -164,3 +164,155 @@ describe('DB-C: commit_hour validates rollover steps against persisted input', (
     expect(firstMutation).toBeGreaterThan(mismatch);
   });
 });
+
+// ───────────────────────────────────────────────────────────────────────────
+// DB-T: `bora_engine_commit_hour` persistentKura tolerance comparison
+//
+// Tests the 20261129000000_bora_engine_commit_hour_persistent_kura_tolerance
+// migration that replaces the exact JSONB state comparison with a
+// field-by-field comparison using tolerance for persistentKura only.
+// ───────────────────────────────────────────────────────────────────────────
+
+describe('DB-T: commit_hour persistentKura tolerance comparison', () => {
+  /** Read the raw SQL from the tolerance migration. */
+  async function toleranceMigration(): Promise<string> {
+    const { readFileSync } = await import('node:fs');
+    const { fileURLToPath } = await import('node:url');
+    return readFileSync(
+      fileURLToPath(
+        new URL(
+          '../../../../supabase/migrations/20261129000000_bora_engine_commit_hour_persistent_kura_tolerance.sql',
+          import.meta.url,
+        ),
+      ),
+      'utf8',
+    );
+  }
+
+  /** Strip SQL block and line comments. */
+  function stripSqlComments(raw: string): string {
+    return raw
+      .replace(/\/\*[\s\S]*?\*\//g, ' ')
+      .replace(/--[^\n]*/g, ' ');
+  }
+
+  it('contains the tolerance-based persistentKura comparison', async () => {
+    const sql = stripSqlComments(await toleranceMigration());
+    expect(sql).toContain('abs(');
+    expect(sql).toContain('1e-12');
+    expect(sql).toContain('persistentKura');
+    expect(sql).toContain(
+      "((s.value ->> 'persistentKura')::numeric)",
+    );
+    expect(sql).toContain(
+      "((e.value ->> 'persistentKura')::numeric)",
+    );
+  });
+
+  it('replaces exact state comparison with field-by-field tolerance comparison', async () => {
+    const sql = stripSqlComments(await toleranceMigration());
+    // The new block uses field-by-field comparison with bool_and.
+    expect(sql).toContain('bool_and(');
+    expect(sql).toContain('(s.value ->> ');
+    expect(sql).toContain('(e.value ->> ');
+    // The old exact comparison appears only in v_old_block (being replaced),
+    // not in v_new_block. Verify the replacement block itself is clean.
+    const newBlockStart = sql.indexOf('$new$');
+    const newBlockEnd = sql.indexOf('$new$;', newBlockStart);
+    expect(newBlockEnd).toBeGreaterThan(newBlockStart);
+    const newBlock = sql.slice(newBlockStart, newBlockEnd);
+    expect(newBlock).not.toContain(
+      "v_snapshot -> 'state' <> p_expected_state",
+    );
+    // But v_old_block (the thing being replaced) does contain it.
+    const oldBlockStart = sql.indexOf('$old$');
+    const oldBlockEnd = sql.indexOf('$old$;', oldBlockStart);
+    expect(oldBlockEnd).toBeGreaterThan(oldBlockStart);
+    const oldBlock = sql.slice(oldBlockStart, oldBlockEnd);
+    expect(oldBlock).toContain(
+      "v_snapshot -> 'state' <> p_expected_state",
+    );
+  });
+
+  it('retains exact comparison for all non-persistentKura fields', async () => {
+    const sql = stripSqlComments(await toleranceMigration());
+    expect(sql).toContain("(s.value ->> 'songId') = (e.value ->> 'songId')");
+    expect(sql).toContain("(s.value ->> 'lifecycle') = (e.value ->> 'lifecycle')");
+    expect(sql).toContain("(s.value ->> 'k')::numeric = (e.value ->> 'k')::numeric");
+    expect(sql).toContain("(s.value -> 'buckets') = (e.value -> 'buckets')");
+    expect(sql).toContain("(s.value -> 'seedHours') = (e.value -> 'seedHours')");
+    expect(sql).toContain("(s.value -> 'platform') = (e.value -> 'platform')");
+  });
+
+  it('retains all stale-state diagnostic reasons', async () => {
+    const sql = stripSqlComments(await toleranceMigration());
+    for (const reason of [
+      'state-head-missing',
+      'state-head-reference-hour-mismatch',
+      'state-head-revision-changed',
+      'snapshot-not-ready',
+      'snapshot-state-revision-changed',
+      'engine-state-changed',
+      'coverage-evidence-changed',
+    ]) {
+      expect(sql, `missing reason: ${reason}`).toContain(reason);
+    }
+  });
+
+  it('retains the 648-slot coverage contract', async () => {
+    const sql = stripSqlComments(await toleranceMigration());
+    expect(sql).toContain('v_active_count * 648');
+  });
+
+  it('retains the step-count validation', async () => {
+    const sql = stripSqlComments(await toleranceMigration());
+    expect(sql).toContain('v_step_count <> v_active_count');
+  });
+
+  it('does not restore the obsolete platform-hours predicate', async () => {
+    const sql = stripSqlComments(await toleranceMigration());
+    expect(sql).not.toContain('p_closed_hour - 167');
+  });
+
+  it('includes preflight checks for the current function definition', async () => {
+    const sql = stripSqlComments(await toleranceMigration());
+    expect(sql).toContain(
+      'BORA_ENGINE_COMMIT_HOUR_MISSING_ENGINE_STATE_CHANGED',
+    );
+    expect(sql).toContain(
+      'BORA_ENGINE_COMMIT_HOUR_MISSING_COVERAGE_EVIDENCE_CHANGED',
+    );
+    expect(sql).toContain(
+      'BORA_ENGINE_COMMIT_HOUR_MISSING_648_SLOT_COVERAGE',
+    );
+    expect(sql).toContain(
+      'BORA_ENGINE_COMMIT_HOUR_MISSING_STEP_COUNT',
+    );
+    expect(sql).toContain(
+      'BORA_ENGINE_COMMIT_HOUR_MISSING_EXACT_STATE_COMPARISON',
+    );
+    expect(sql).toContain(
+      'BORA_ENGINE_COMMIT_HOUR_RESTORED_OBSOLETE_PLATFORM_PREDICATE',
+    );
+  });
+
+  it('includes post-apply verification checks', async () => {
+    const sql = stripSqlComments(await toleranceMigration());
+    expect(sql).toContain(
+      'BORA_ENGINE_COMMIT_HOUR_TOLERANCE_BLOCK_MISSING',
+    );
+    expect(sql).toContain(
+      'BORA_ENGINE_COMMIT_HOUR_EXACT_COMPARISON_STILL_PRESENT',
+    );
+    expect(sql).toContain(
+      'BORA_ENGINE_COMMIT_HOUR_CONTRACT_CHECK_FAILED',
+    );
+  });
+
+  it('has the correct tolerance magnitude (1e-12)', async () => {
+    const sql = stripSqlComments(await toleranceMigration());
+    expect(sql).toContain('< 1e-12');
+    expect(sql).not.toContain('< 1e-6');
+    expect(sql).not.toContain('< 1e-15');
+  });
+});

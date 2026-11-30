@@ -331,7 +331,106 @@ describe('hourly worker coordination', () => {
     });
     expect(result.status).toBe('completed');
   });
-});
+
+  // ────────────────────────────────────────────────────────────────────
+  // Production decimal precision: values that lose precision when PostgreSQL
+  // numeric round-trips through JavaScript Number must not cause false
+  // engine-state-changed failures. These are tested at the SQL layer
+  // (persistence-contract.test.ts / the tolerance migration). At the
+  // application layer, the worker simply relays the commit result; these
+  // tests pin the coordinator behavior when the SQL guard correctly passes
+  // or correctly rejects.
+  // ────────────────────────────────────────────────────────────────────
+
+  it('proceeds when SQL guard passes (no false engine-state-changed)', async () => {
+    const token = '55555555-5555-4555-8555-555555555555';
+    const songId = makeSongId('song-5');
+    // Simulates the production decimal 17.1080013601579127 which JS rounds
+    // to 17.108001360157914. With the SQL tolerance fix, this passes.
+    const state = makeState(H, [makeSong(songId, 17.108001360157914)]);
+    const coverage = [
+      makeCoverage(songId, H, 'VOTES'),
+      makeCoverage(songId, H, 'SEED'),
+    ];
+    const persistence: HourlyRolloverPersistence = {
+      readHourlyReferenceHour: async () => H,
+      reconcileHourlyCoverage: async () => ({
+        status: 'ready',
+        processedActiveSongCount: 1,
+        reconciledVoteEventCount: 1,
+      }),
+      claimHour: async () => ({ status: 'claimed', leaseToken: token }),
+      loadRolloverInput: async () => ({
+        status: 'loaded',
+        state,
+        coverage,
+        stateRevision: 329,
+      }),
+      releaseNotReady: async () => true,
+      recordRetryableFailure: async () => true,
+      commitHour: async () => ({ status: 'completed' }),
+    };
+
+    const result = await runHourlyRollover({
+      closedHour: H,
+      claimRequestId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+      nowMs: (H + 1) * HOUR_MS + TRANSITION_MS + 1,
+      leaseDurationMs: 120_000,
+      persistence,
+    });
+
+    expect(result.status).toBe('completed');
+  });
+
+  it('rejects a genuine persistentKura change beyond tolerance', async () => {
+    const token = '66666666-6666-4666-8666-666666666666';
+    const songId = makeSongId('song-6');
+    // Same songId, lifecycle, k, buckets, seedHours, platform — but
+    // persistentKura differs by more than 1e-12 (a genuine state change).
+    const state = makeState(H, [makeSong(songId, 10)]);
+    const coverage = [
+      makeCoverage(songId, H, 'VOTES'),
+      makeCoverage(songId, H, 'SEED'),
+    ];
+    const persistence: HourlyRolloverPersistence = {
+      readHourlyReferenceHour: async () => H,
+      reconcileHourlyCoverage: async () => ({
+        status: 'ready',
+        processedActiveSongCount: 1,
+        reconciledVoteEventCount: 1,
+      }),
+      claimHour: async () => ({ status: 'claimed', leaseToken: token }),
+      loadRolloverInput: async () => ({
+        status: 'loaded',
+        state,
+        coverage,
+        stateRevision: 329,
+      }),
+      releaseNotReady: async () => true,
+      recordRetryableFailure: async ({ errorCode }) => {
+        expect(errorCode).toBe('engine-state-changed');
+        return true;
+      },
+      commitHour: async () => ({
+        status: 'stale-state',
+        reason: 'engine-state-changed',
+      }),
+    };
+
+    const result = await runHourlyRollover({
+      closedHour: H,
+      claimRequestId: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+      nowMs: (H + 1) * HOUR_MS + TRANSITION_MS + 1,
+      leaseDurationMs: 120_000,
+      persistence,
+    });
+
+    expect(result.status).toBe('retryable-failure');
+    if (result.status !== 'retryable-failure') {
+      throw new Error('Expected retryable failure after engine-state-changed');
+    }
+    expect(result.reason).toBe('engine-state-changed');
+  });
 
   it('reports state-head-missing when state-head row does not exist', async () => {
     const token = '33333333-3333-4333-8333-333333333333';
@@ -380,3 +479,4 @@ describe('hourly worker coordination', () => {
     }
     expect(result.reason).toBe('state-head-missing');
   });
+});
