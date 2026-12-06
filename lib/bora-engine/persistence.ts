@@ -23,6 +23,7 @@ import type {
 } from './hourly-runner';
 import type { HourIndex } from '../../engine/src/engine/types';
 import type { DailyPlatformRankSnapshot } from '../../engine/src/engine/platform/daily-platform-activity';
+import { EPSILON_SUM, KURA_TOTAL } from '../../engine/src/engine/constants';
 import {
   isCoverageEvidenceAuthority,
   isCoverageEvidenceRecord,
@@ -1450,6 +1451,24 @@ class SupabaseBoraEnginePersistence implements BoraEnginePersistence {
     readonly commit: Parameters<HourlyRolloverPersistence['commitHour']>[0]['commit'];
   }): Promise<HourlyCommitResult> {
     const { commit, leaseToken } = input;
+    let activeKuraTotal = 0;
+    for (const song of commit.nextState.songs) {
+      if (song.lifecycle !== 'ACTIVE') continue;
+      if (
+        !Number.isFinite(song.persistentKura) ||
+        song.persistentKura < 0 ||
+        song.persistentKura > KURA_TOTAL + EPSILON_SUM
+      ) {
+        throw new Error('BORA_ENGINE_INVALID_NEXT_STATE_KURA');
+      }
+      activeKuraTotal += song.persistentKura;
+    }
+    if (
+      !Number.isFinite(activeKuraTotal) ||
+      activeKuraTotal > KURA_TOTAL + EPSILON_SUM
+    ) {
+      throw new Error('BORA_ENGINE_INVALID_NEXT_STATE_KURA_TOTAL');
+    }
     const { data, error } = await this.client.rpc(
       'bora_engine_commit_hour',
       {

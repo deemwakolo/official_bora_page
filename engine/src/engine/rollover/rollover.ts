@@ -73,6 +73,7 @@ import { calculateHourlyC } from '../votes/threshold';
 import { seedHourlyRunway, validateSeededHourlyC } from '../seed/seed';
 import { updatePersistentKuraWithTrace } from '../kura/persistent';
 import { evaluateChart } from '../evaluation/chart';
+import { EPSILON_SUM, KURA_TOTAL } from '../constants';
 import type { EngineSong, ChartEvaluationResult } from '../evaluation/chart';
 import type {
   HourIndex,
@@ -554,6 +555,36 @@ export function rolloverHour(
       persistentBefore: song.persistentKura,
       persistentAfter: updated.value.persistentAfter,
     });
+  }
+
+  let activeKuraTotal = 0;
+  for (const song of nextSongs) {
+    if (song.lifecycle === 'ACTIVE') {
+      if (song.persistentKura > KURA_TOTAL + EPSILON_SUM) {
+        return {
+          ok: false,
+          error: {
+            code: 'INVALID_MEASUREMENT',
+            message: `Persistent Kura exceeds the ${KURA_TOTAL}-point per-song budget.`,
+            context: {
+              songId: song.songId,
+              persistentKura: String(song.persistentKura),
+            },
+          },
+        };
+      }
+      activeKuraTotal += song.persistentKura;
+    }
+  }
+  if (!Number.isFinite(activeKuraTotal) || activeKuraTotal > KURA_TOTAL + EPSILON_SUM) {
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_MEASUREMENT',
+        message: `Persistent Kura exceeds the ${KURA_TOTAL}-point active allocation.`,
+        context: { activeKuraTotal: String(activeKuraTotal) },
+      },
+    };
   }
 
   // 6. Advance the reference hour. Buckets and seed records are carried over

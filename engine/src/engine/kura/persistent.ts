@@ -196,6 +196,13 @@ export function updatePersistentKuraWithTrace(
       'a finite, non-negative number',
     );
   }
+  if (freshKura > KURA_TOTAL) {
+    return invalidMeasurement<PersistentKuraStep>(
+      'freshKura',
+      freshKura,
+      `a finite, non-negative number within the ${KURA_TOTAL}-point Kura budget`,
+    );
+  }
 
   const decay = calculateDecay(closedHourC);
   if (!decay.ok) {
@@ -204,6 +211,13 @@ export function updatePersistentKuraWithTrace(
 
   const preDecay = freshKura;
   const persistentAfter = preDecay * (1 - decay.value);
+  if (persistentAfter > KURA_TOTAL) {
+    return invalidMeasurement<PersistentKuraStep>(
+      'persistentAfter',
+      persistentAfter,
+      `a finite, non-negative balance within the ${KURA_TOTAL}-point Kura budget`,
+    );
+  }
 
   return {
     ok: true,

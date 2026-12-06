@@ -122,6 +122,15 @@ describe('K-U: the persistent update, and the locked ordering', () => {
     expect(nextOf(0, MAX_FRESH_KURA, 2)).toBe(MAX_FRESH_KURA);
   });
 
+  it('rejects a per-song fresh allocation above the 50-point budget', () => {
+    const result = updatePersistentKuraWithTrace(49.875, 99.6253125, 0);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe('INVALID_MEASUREMENT');
+      expect(result.error.context?.freshKura).toBe('99.6253125');
+    }
+  });
+
   it('reports consistent intermediates in the trace', () => {
     const t = traceOf(100, 20, 0);
     expect(t.persistentBefore).toBe(100);
